@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Rota Fleet Hub</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sen:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#0d192a}</style>
+</head>
+<body>
+<noscript><p style="color:#fff;font:15px/1.5 sans-serif;padding:24px">This page needs JavaScript switched on to sign you in.</p></noscript>
+<script src="config.js"></script>
+<script>
+(function(){
+const CFG=window.HUB_CONFIG||{}, BASE=String(CFG.supabaseUrl||'').replace(/\/+$/,''), KEY=String(CFG.publishableKey||'');
+const STORE='rota-hub-session', BUCKET='hub-files', PICTURE=2, APP='app/hub.html';
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let ses=null; try{ses=JSON.parse(localStorage.getItem(STORE)||'null')}catch(e){}
+const keep=j=>{ses=j?{access_token:j.access_token,refresh_token:j.refresh_token,expires_at:Date.now()+(j.expires_in||3600)*1000,email:(j.user&&j.user.email)||(ses&&ses.email)||''}:null;
+  try{ses?localStorage.setItem(STORE,JSON.stringify(ses)):localStorage.removeItem(STORE)}catch(e){}};
+
+const css=document.createElement('style');
+css.textContent='#gate,#gate *{box-sizing:border-box}'
+ +'#gate{position:fixed;inset:0;background:#0d192a;display:flex;align-items:center;justify-content:center;z-index:99;padding:20px;'
+ +'font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#14202f}'
+ +'#gate :focus-visible{outline:3px solid #1481ff;outline-offset:2px}'
+ +'#gate .box{background:#fff;border-radius:12px;padding:26px 28px;width:100%;max-width:380px;box-shadow:0 10px 40px rgba(0,0,0,.35)}'
+ +'#gate h1{font:800 20px/1.15 "Sen","Avenir Next","Segoe UI",sans-serif;letter-spacing:-.01em;margin:0 0 4px}#gate p{color:#5f6c7b;margin:.4em 0 1em}#gate label{display:block;font-size:12.5px;color:#5f6c7b;margin:10px 0 3px}'
+ +'#gate input{width:100%;border:1px solid #c9d3e0;border-radius:6px;padding:9px 10px;font:inherit;color:inherit}'
+ +'#gate button.go{margin-top:16px;width:100%;border:0;border-radius:6px;background:#1481ff;color:#fff;font:inherit;font-weight:700;padding:10px;cursor:pointer}'
+ +'#gate .msg{margin-top:12px;font-size:13px;color:#b3261e;min-height:1.2em}#gate .msg.ok{color:#1b6e2d}#gate a{font-size:13px;cursor:pointer;color:#0a5fc4;text-decoration:underline}';
+document.head.appendChild(css);
+const gate=document.createElement('div');gate.id='gate';document.body.appendChild(gate);
+const box=h=>{gate.style.display='flex';gate.innerHTML='<div class="box">'+h+'</div>'};
+const note=(t,ok)=>{const m=gate.querySelector('.msg');if(m){m.textContent=t;m.className='msg'+(ok?' ok':'')}};
+
+async function auth(path,body,bearer){
+  const h={apikey:KEY,'Content-Type':'application/json'};if(bearer)h.Authorization='Bearer '+bearer;
+  const r=await fetch(BASE+'/auth/v1/'+path,{method:path==='user'?'PUT':'POST',headers:h,body:JSON.stringify(body||{})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error_description||j.msg||j.message||('Supabase said '+r.status));
+  return j}
+async function refresh(){if(!ses||!ses.refresh_token)return false;
+  try{keep(await auth('token?grant_type=refresh_token',{refresh_token:ses.refresh_token}));return true}catch(e){keep(null);return false}}
+async function call(path,opt,again){opt=opt||{};
+  if(ses&&ses.expires_at<Date.now()+60000&&again!==false)await refresh();
+  const h=Object.assign({apikey:KEY},opt.headers||{});if(ses)h.Authorization='Bearer '+ses.access_token;
+  const r=await fetch(BASE+path,{method:opt.method||'GET',headers:h,body:opt.body,cache:opt.cache||'default'});
+  if(r.status===401&&again!==false&&await refresh())return call(path,opt,false);
+  return r}
+async function fail(r){const j=await r.json().catch(()=>({}));return new Error(j.message||j.error||('Supabase said '+r.status))}
+
+function signInForm(msg){
+  box('<h1>Rota Fleet Hub</h1><p>Sign in to see the fleet.</p><form id="f"><label>Email</label><input name="email" type="email" autocomplete="username" required>'
+     +'<label>Password</label><input name="password" type="password" autocomplete="current-password" required><button class="go">Sign in</button></form><div class="msg">'+esc(msg||'')+'</div>');
+  gate.querySelector('#f').onsubmit=async e=>{e.preventDefault();const f=e.target;note('Signing in…',1);
+    try{keep(await auth('token?grant_type=password',{email:f.email.value.trim(),password:f.password.value}));await load()}
+    catch(err){note(/invalid/i.test(err.message)?'That email and password do not match.':err.message)}}}
+
+function passwordForm(){
+  box('<h1>Change password</h1><p>Signed in as '+esc(ses.email)+'.</p><form id="f"><label>New password (at least 10 characters)</label><input name="p1" type="password" autocomplete="new-password" minlength="10" required>'
+     +'<label>Type it again</label><input name="p2" type="password" autocomplete="new-password" minlength="10" required><button class="go">Save new password</button></form><div class="msg"></div><p><a id="back">Back to the hub</a></p>');
+  gate.querySelector('#back').onclick=()=>{gate.style.display='none'};
+  gate.querySelector('#f').onsubmit=async e=>{e.preventDefault();const f=e.target;
+    if(f.p1.value!==f.p2.value)return note('The two entries are not the same.');
+    try{if(ses.expires_at<Date.now()+60000)await refresh();await auth('user',{password:f.p1.value},ses.access_token);f.reset();note('Password changed.',1)}catch(err){note(err.message)}}}
+
+async function signOut(){try{if(ses)await fetch(BASE+'/auth/v1/logout',{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+ses.access_token}})}catch(e){}
+  keep(null);location.reload()}
+
+const cloud={
+  get email(){return ses?ses.email:''},
+  async read(table,query){const r=await call('/rest/v1/'+table+'?'+(query||''));if(!r.ok)throw await fail(r);return r.json()},
+  async download(path,name){const r=await call('/storage/v1/object/authenticated/'+BUCKET+'/'+path.split('/').map(encodeURIComponent).join('/'));
+    if(!r.ok)throw await fail(r);const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=name||path.split('/').pop();a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)},
+  role:'viewer',
+  async list(folder){const r=await call('/storage/v1/object/list/'+BUCKET,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({prefix:folder,limit:200,sortBy:{column:'created_at',order:'desc'}})});
+    if(!r.ok)throw await fail(r);
+    return (await r.json()).filter(x=>x&&x.id&&x.name&&x.name[0]!=='.').map(x=>({name:x.name,at:x.created_at||'',size:(x.metadata||{}).size}))},
+  async upload(path,file){const r=await call('/storage/v1/object/'+BUCKET+'/'+path.split('/').map(encodeURIComponent).join('/'),
+      {method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','x-upsert':'false'},body:file});
+    if(!r.ok)throw await fail(r)},
+  async save(table,rows,key){const r=await call('/rest/v1/'+table+'?on_conflict='+encodeURIComponent(key),
+      {method:'POST',headers:{'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(rows)});
+    if(!r.ok)throw await fail(r)},
+  signOut, changePassword:passwordForm};
+
+let mounted=false;
+function mount(html){
+  const d=new DOMParser().parseFromString(html,'text/html'), run=[];
+  d.querySelectorAll('script').forEach(s=>{if(!s.type||/javascript/i.test(s.type)){run.push(s.textContent);s.remove()}});
+  const have=new Set([...document.head.querySelectorAll('link[href]')].map(l=>l.rel+' '+l.getAttribute('href')));
+  d.head.querySelectorAll('style,link[href]').forEach(n=>{
+    if(n.tagName==='LINK'&&have.has(n.rel+' '+n.getAttribute('href')))return;
+    document.head.appendChild(document.importNode(n,true))});
+  const part=document.createDocumentFragment();
+  [...d.body.childNodes].forEach(n=>part.appendChild(document.importNode(n,true)));
+  document.body.insertBefore(part,gate);
+  run.forEach(t=>{const s=document.createElement('script');s.textContent=t;document.body.appendChild(s)});
+  mounted=true}
+
+async function load(){
+  box('<h1>Rota Fleet Hub</h1><p>Loading the latest data…</p><div class="msg"></div>');
+  const r=await call('/rest/v1/hub_snapshots?select=id,built_at,data&data-%3E%3Ev=eq.'+PICTURE+'&order=built_at.desc&limit=1');
+  if(r.status===401){keep(null);return signInForm('Please sign in again.')}
+  if(!r.ok)return box('<h1>Rota Fleet Hub</h1><p>The database did not answer as expected.</p><div class="msg">'+esc((await fail(r)).message)+'</div><p><a id="out">Sign out</a></p>'),void(gate.querySelector('#out').onclick=signOut);
+  const rows=await r.json();
+  if(!rows.length){box('<h1>Rota Fleet Hub</h1><p>You are signed in as <b>'+esc(ses.email)+'</b>, but there is nothing to show. Either this email is not on the hub\'s access list yet, or no data has been loaded.</p><p><a id="out">Sign out</a></p>');
+    gate.querySelector('#out').onclick=signOut;return}
+  if(!mounted){
+    const a=await call('/storage/v1/object/authenticated/'+BUCKET+'/'+APP,{cache:'no-store'});
+    if(a.status===401){keep(null);return signInForm('Please sign in again.')}
+    let why='';
+    if(a.ok){try{mount(await a.text())}catch(e){why=e.message}}else why=(await fail(a)).message;
+    if(typeof window.startHub!=='function'){
+      box('<h1>Rota Fleet Hub</h1><p>You are signed in as <b>'+esc(ses.email)+'</b>, but the hub\'s screens could not be loaded. Try again in a minute; if it keeps happening, tell whoever looks after the hub.</p><div class="msg">'+esc(why)+'</div><p><a id="out">Sign out</a></p>');
+      gate.querySelector('#out').onclick=signOut;return}}
+  try{const me=(ses.email||'').toLowerCase(), who=(await cloud.read('hub_users','select=email,role')).find(u=>String(u.email||'').toLowerCase()===me);
+    cloud.role=(who&&who.role)||'viewer'}catch(e){cloud.role='viewer'}
+  window.HUB_CLOUD=cloud;gate.style.display='none';startHub(rows[0].data)}
+
+if(!BASE||!KEY)box('<h1>Rota Fleet Hub</h1><p>This page is not connected to its database yet. The project address and publishable key go in <b>web/config.js</b>.</p>');
+else if(ses)load().catch(e=>signInForm(e.message));
+else signInForm();
+})();
+
+</script>
+</body>
+</html>
