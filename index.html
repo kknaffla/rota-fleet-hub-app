@@ -76,6 +76,8 @@ const cloud={
   async download(path,name){const r=await call('/storage/v1/object/authenticated/'+BUCKET+'/'+path.split('/').map(encodeURIComponent).join('/'));
     if(!r.ok)throw await fail(r);const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=name||path.split('/').pop();a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)},
   role:'viewer',
+  async blob(path){const r=await call('/storage/v1/object/authenticated/'+BUCKET+'/'+path.split('/').map(encodeURIComponent).join('/'));
+    if(!r.ok)throw await fail(r);return r.blob()},
   async list(folder){const r=await call('/storage/v1/object/list/'+BUCKET,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({prefix:folder,limit:200,sortBy:{column:'created_at',order:'desc'}})});
     if(!r.ok)throw await fail(r);
