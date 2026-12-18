@@ -52,20 +52,54 @@ async function call(path,opt,again){opt=opt||{};
   return r}
 async function fail(r){const j=await r.json().catch(()=>({}));return new Error(j.message||j.error||('Supabase said '+r.status))}
 
+const HOME=location.origin+location.pathname;
+const EXPIRED='That link has expired or was already used. Choose "Forgot your password?" below to get a new one, or ask whoever looks after the hub to send a new invitation.';
+
 function signInForm(msg){
   box('<h1>Rota Fleet Hub</h1><p>Sign in to see the fleet.</p><form id="f"><label>Email</label><input name="email" type="email" autocomplete="username" required>'
-     +'<label>Password</label><input name="password" type="password" autocomplete="current-password" required><button class="go">Sign in</button></form><div class="msg">'+esc(msg||'')+'</div>');
+     +'<label>Password</label><input name="password" type="password" autocomplete="current-password" required><button class="go">Sign in</button></form><div class="msg">'+esc(msg||'')+'</div>'
+     +'<p style="margin:12px 0 0"><a id="forgot">Forgot your password?</a></p>');
+  gate.querySelector('#forgot').onclick=()=>forgotForm(gate.querySelector('#f').email.value.trim());
   gate.querySelector('#f').onsubmit=async e=>{e.preventDefault();const f=e.target;note('Signing in…',1);
     try{keep(await auth('token?grant_type=password',{email:f.email.value.trim(),password:f.password.value}));await load()}
     catch(err){note(/invalid/i.test(err.message)?'That email and password do not match.':err.message)}}}
 
-function passwordForm(){
-  box('<h1>Change password</h1><p>Signed in as '+esc(ses.email)+'.</p><form id="f"><label>New password (at least 10 characters)</label><input name="p1" type="password" autocomplete="new-password" minlength="10" required>'
-     +'<label>Type it again</label><input name="p2" type="password" autocomplete="new-password" minlength="10" required><button class="go">Save new password</button></form><div class="msg"></div><p><a id="back">Back to the hub</a></p>');
-  gate.querySelector('#back').onclick=()=>{gate.style.display='none'};
+function forgotForm(email){
+  box('<h1>Forgot your password?</h1><p>Type the email you sign in with. If it has a hub sign-in, a link to choose a new password is emailed to it.</p>'
+     +'<form id="f"><label>Email</label><input name="email" type="email" autocomplete="username" required value="'+esc(email||'')+'"><button class="go">Email me a link</button></form><div class="msg"></div>'
+     +'<p style="margin:12px 0 0"><a id="back">Back to sign in</a></p>');
+  gate.querySelector('#back').onclick=()=>signInForm();
+  gate.querySelector('#f').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button');b.disabled=true;note('Sending…',1);
+    try{await auth('recover?redirect_to='+encodeURIComponent(HOME),{email:f.email.value.trim()});
+      note('If that email has a hub sign-in, the link is on its way. It works once, so use it soon, and look in the junk folder if it does not arrive.',1)}
+    catch(err){b.disabled=false;note(/rate|seconds|limit/i.test(err.message)?'Too many requests just now. Wait a few minutes, then try again.':err.message)}}}
+
+function passwordForm(first){
+  const head=first==='invite'?'Welcome to the Rota Fleet Hub':first?'Choose a new password':'Change password';
+  const lead=first==='invite'?'Choose a password for <b>'+esc(ses.email)+'</b>. From now on you sign in with this email and that password.'
+    :first?'For <b>'+esc(ses.email)+'</b>.':'Signed in as '+esc(ses.email)+'.';
+  box('<h1>'+head+'</h1><p>'+lead+'</p><form id="f"><label>New password (at least 10 characters)</label><input name="p1" type="password" autocomplete="new-password" minlength="10" required>'
+     +'<label>Type it again</label><input name="p2" type="password" autocomplete="new-password" minlength="10" required><button class="go">'+(first?'Save and open the hub':'Save new password')+'</button></form><div class="msg"></div>'
+     +(first?'':'<p><a id="back">Back to the hub</a></p>'));
+  if(!first)gate.querySelector('#back').onclick=()=>{gate.style.display='none'};
   gate.querySelector('#f').onsubmit=async e=>{e.preventDefault();const f=e.target;
     if(f.p1.value!==f.p2.value)return note('The two entries are not the same.');
-    try{if(ses.expires_at<Date.now()+60000)await refresh();await auth('user',{password:f.p1.value},ses.access_token);f.reset();note('Password changed.',1)}catch(err){note(err.message)}}}
+    try{if(ses.expires_at<Date.now()+60000)await refresh();await auth('user',{password:f.p1.value},ses.access_token);f.reset();
+      if(first){note('Password saved. Opening the hub…',1);await load()}else note('Password changed.',1)}catch(err){note(err.message)}}}
+
+function fromLink(){
+  const h=location.hash.replace(/^#/,'');
+  if(!/(^|&)(access_token|error)=/.test(h))return null;
+  try{history.replaceState(null,'',HOME)}catch(e){location.hash=''}
+  return new URLSearchParams(h)}
+async function arrive(p){
+  const tok=p.get('access_token');
+  if(p.get('error')||!tok)return keep(null),signInForm(EXPIRED);
+  const r=await fetch(BASE+'/auth/v1/user',{headers:{apikey:KEY,Authorization:'Bearer '+tok}});
+  if(!r.ok)return keep(null),signInForm(EXPIRED);
+  keep({access_token:tok,refresh_token:p.get('refresh_token'),expires_in:Number(p.get('expires_in'))||3600,user:await r.json()});
+  const kind=p.get('type');
+  return kind==='invite'||kind==='recovery'?passwordForm(kind):load()}
 
 async function signOut(){try{if(ses)await fetch(BASE+'/auth/v1/logout',{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+ses.access_token}})}catch(e){}
   keep(null);location.reload()}
@@ -88,7 +122,7 @@ const cloud={
   async save(table,rows,key){const r=await call('/rest/v1/'+table+'?on_conflict='+encodeURIComponent(key),
       {method:'POST',headers:{'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(rows)});
     if(!r.ok)throw await fail(r)},
-  signOut, changePassword:passwordForm};
+  signOut, changePassword:()=>passwordForm()};
 
 let mounted=false;
 function mount(html){
@@ -124,7 +158,9 @@ async function load(){
     cloud.role=(who&&who.role)||'viewer'}catch(e){cloud.role='viewer'}
   window.HUB_CLOUD=cloud;gate.style.display='none';startHub(rows[0].data)}
 
+const link=BASE&&KEY?fromLink():null;
 if(!BASE||!KEY)box('<h1>Rota Fleet Hub</h1><p>This page is not connected to its database yet. The project address and publishable key go in <b>web/config.js</b>.</p>');
+else if(link)arrive(link).catch(e=>signInForm(e.message));
 else if(ses)load().catch(e=>signInForm(e.message));
 else signInForm();
 })();
